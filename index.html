@@ -1277,7 +1277,14 @@
       { issuer: 'Sharjah Islamic Bank (SIB)', patterns: [/\bsharjah\s*islamic\s*bank\b/i, /\bsib\s*card\b/i] },
       { issuer: 'HSBC', patterns: [/\bhsbc\b/i] },
       { issuer: 'Standard Chartered', patterns: [/\bstandard\s*chartered\b/i] },
-      { issuer: 'Citibank', patterns: [/\bcitibank\b/i, /\bciti\s*premier\b/i, /\bciti\s*cashback\b/i] }
+      { issuer: 'Citibank', patterns: [/\bcitibank\b/i, /\bciti\s*premier\b/i, /\bciti\s*cashback\b/i] },
+      { issuer: 'National Bank of Fujairah (NBF)', patterns: [/\bnational\s*bank\s*of\s*fujairah\b/i, /\bnbf\b/i] },
+      { issuer: 'Bank of Sharjah', patterns: [/\bbank\s*of\s*sharjah\b/i] },
+      { issuer: 'United Arab Bank', patterns: [/\bunited\s*arab\s*bank\b/i] },
+      { issuer: 'Al Hilal Bank', patterns: [/\bal\s*hilal\s*bank\b/i] },
+      { issuer: 'Commercial Bank International (CBI)', patterns: [/\bcommercial\s*bank\s*international\b/i] },
+      { issuer: 'Wio Bank', patterns: [/\bwio\s*bank\b/i] },
+      { issuer: 'Zand Bank', patterns: [/\bzand\b/i] }
     ];
 
     const PRODUCT_KEYWORDS = [
@@ -1371,6 +1378,12 @@
         }
       }
 
+      if (!issuer) {
+        for (const l of lines.slice(0, 15)) {
+          const bm = l.match(/\b((?:[A-Z][A-Za-z&.']+\s+){0,4}(?:Bank|Islamic|Finance|Financial)(?:\s+(?:of|for)\s+[A-Z][A-Za-z]+)?(?:\s+(?:PJSC|P\.?J\.?S\.?C\.?|LLC|PSC))?)\b/);
+          if (bm && bm[1].length >= 5 && bm[1].length <= 45) { issuer = bm[1].replace(/\s+(PJSC|P\.?J\.?S\.?C\.?|LLC|PSC)$/i, '').trim(); break; }
+        }
+      }
       const isIslamic = /\b(profit\s*on\s*deposit|special\s*deposit\s*account\s*profit|murabaha|murabha|takaful|shariah|islamic\s*bank|profit\s*rate|ujrah|qard)\b/i.test(rawText);
       const cardStructure = isIslamic ? 'Islamic Card' : 'Conventional Card';
 
@@ -2767,79 +2780,6 @@
       }
     }
 
-    async function extractTextFromPdfWithLayout(file) {
-      if (!window.pdfjsLib) throw new Error('PDF engine still loading — please retry in 1 second.');
-      const arrayBuffer = await file.arrayBuffer();
-      let password = undefined;
-      let retry = false;
-
-      while (true) {
-        try {
-          const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer.slice(0), password });
-          const pdf = await loadingTask.promise;
-          const pagesOut = [];
-
-          for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-            setIngestionProgress(true, `Reconstructing table rows from ${file.name} (Page ${pageNum}/${pdf.numPages})...`, (pageNum / pdf.numPages) * 80);
-            const page = await pdf.getPage(pageNum);
-            const content = await page.getTextContent();
-
-            const rowBuckets = [];
-            const Y_TOLERANCE = 5.0;
-
-            content.items.forEach(item => {
-              const str = (item.str || '').trim();
-              if (!str) return;
-              const x = item.transform[4];
-              const y = item.transform[5];
-              let bucket = rowBuckets.find(b => Math.abs(b.y - y) <= Y_TOLERANCE);
-              if (!bucket) {
-                bucket = { y, items: [] };
-                rowBuckets.push(bucket);
-              }
-              bucket.items.push({ x, str });
-            });
-
-            rowBuckets.sort((a, b) => b.y - a.y);
-            const pageLines = rowBuckets.map(b => {
-              b.items.sort((a, b) => a.x - b.x);
-              return b.items.map(i => i.str).join(' ');
-            });
-            pagesOut.push(`--- PAGE ${pageNum} ---\n` + pageLines.join('\n'));
-          }
-
-          password = null;
-          return pagesOut.join('\n');
-        } catch (err) {
-          if (err && err.name === 'PasswordException') {
-            password = await promptForPdfPassword(file.name, retry);
-            if (password === null) throw new Error('Skipped password-protected PDF');
-            retry = true;
-          } else {
-            throw err;
-          }
-        }
-      }
-    }
-
-    async function extractFromExcelOrCsvFile(file) {
-      if (!window.XLSX) throw new Error('Spreadsheet engine still loading — please retry in 1 second.');
-      const arrayBuffer = await file.arrayBuffer();
-      const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-      const rowsOut = [];
-      workbook.SheetNames.forEach(name => {
-        const sheet = workbook.Sheets[name];
-        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false });
-        rows.forEach(r => {
-          if (Array.isArray(r) && r.length > 0) {
-            const joined = r.map(c => String(c || '').trim()).filter(Boolean).join(' ');
-            if (joined) rowsOut.push(joined);
-          }
-        });
-      });
-      return rowsOut.join('\n');
-    }
-
     function guessCategoryFromMerchant(merchant) {
       const normKey = String(merchant || '').trim().toUpperCase();
       const savedRules = getSavedMerchantRules();
@@ -2851,10 +2791,10 @@
       if (/noon\s*food|nownow/.test(m)) return 'Noon Food / NowNow (10-20%)';
       if (/noon\.com|noon\s*minutes|namshi|sivvi|supermall|\bnoon\b/.test(m)) return 'Noon Ecosystem (5%)';
       if (/al\s*adil|carrefour|spinneys|lulu|waitrose|choithrams|union\s*coop|geant|viva\s*supermarket|west\s*zone|walmart|supermarket|grocery|hypermarket|freshmart|aldi|tesco|costco|bakery|butcher|organic\s*foods/.test(m)) return 'Supermarkets & Groceries';
-      if (/pharmacy|life\s*pharmacy|aster|boots|medcare|mediclinic|nmc\s*health|hospital|clinic|dental|optician|optical|doctor|medical|lab/.test(m)) return 'Pharmacies, Healthcare & Dental';
+      if (/pharmacy|life\s*pharmacy|aster|boots|medcare|mediclinic|nmc\s*health|hospital|clinic|dental|optician|optical|doctor|medical|\blabs?\b/.test(m)) return 'Pharmacies, Healthcare & Dental';
       if (/smiles\s*food|talabat|deliveroo|zomato|swiggy|careem\s*food|restaurant|cafe|coffee|starbucks|costa|tim\s*hortons|zuma|dining|pizza|burger|mcdonald|kfc|subway|bistro|kitchen|grill|dishoom|shawarma|biryani|catering/.test(m)) return 'Dining, Cafes & Food Delivery';
-      if (/salik|darb|rta|uber|careem|taxi|limousine|metro|parking|mawaqif|transit|railway|train/.test(m)) return 'Transit, Taxi, Tolls & Parking';
       if (/adnoc|enoc|emarat|eppco|shell|chevron|exxon|petrol|fuel|gas\s*station|auto\s*service|tyre|tire|car\s*wash|mercedes|toyota|al\s*futtaim\s*auto/.test(m)) return 'Fuel & Auto Services';
+      if (/salik|darb|\brta\b|uber|careem|taxi|limousine|\bmetro\b|parking|mawaqif|transit|railway|\btrain\b/.test(m)) return 'Transit, Taxi, Tolls & Parking';
       if (/emirates\s*air|etihad|flydubai|air\s*arabia|qatar\s*air|british\s*air|lufthansa|airline|airways|flight/.test(m)) return 'Airlines & Flights';
       if (/marriott|hilton|hyatt|accor|rotana|jumeirah|intercontinental|radisson|hotel|resort|airbnb|lodging/.test(m)) return 'Hotels & Lodging';
       if (/booking\.com|expedia|agoda|skyscanner|dnata|travel|hertz|avis|budget\s*rent|sixt|dollar\s*rent|car\s*rental/.test(m)) return 'Travel Agencies & Car Rental';
@@ -2862,10 +2802,10 @@
       if (/apple\s*store|sharaf\s*dg|jumbo\s*electronics|emax|virgin\s*megastore|samsung|microsoft|google\s*play|steam|playstation|electronics|software|computer/.test(m)) return 'Electronics, Software & Digital Goods';
       if (/ikea|home\s*centre|home\s*box|pan\s*emirates|ace\s*hardware|danube\s*home|furniture|appliance|hardware/.test(m)) return 'Home Furnishings & Hardware';
       if (/netflix|spotify|apple\.com\/bill|icloud|anthropic|openai|chatgpt|adobe|youtube\s*premium|disney|osn|shahid|cloudstream|subscription|membership/.test(m)) return 'Subscriptions & Streaming';
-      if (/vox\s*cinema|reel\s*cinema|novo\s*cinema|cinema|ferrari\s*world|yas\s*waterworld|img\s*world|dubai\s*parks|fitness\s*first|gym|golf|club|ticketmaster|platinumlist/.test(m)) return 'Entertainment, Sports & Recreation';
+      if (/vox\s*cinema|reel\s*cinema|novo\s*cinema|cinema|ferrari\s*world|yas\s*waterworld|img\s*world|dubai\s*parks|fitness\s*first|\bgym\b|\bgolf\b|\bclub\b|water\s*park|waterpark|ticketmaster|platinumlist/.test(m)) return 'Entertainment, Sports & Recreation';
       if (/school|academy|university|college|nursery|childcare|tuition|gems\s*education|aldar\s*academies|coursera|udemy/.test(m)) return 'Education, Childcare & Tuition';
       if (/insurance|takaful|axa|allianz|sukoon|oman\s*insurance|daman|exchange|western\s*union|broker/.test(m)) return 'Insurance & Financial Services';
-      if (/dewa|addc|taqa|sewa|fewa|etisalat|e&|du\s*telecom|electricity|water|govt|government|municipality|tasheel|amer|icp|immigration|moi|rta\s*fine|utility|telecom|postal/.test(m)) return 'Utilities, Telecom & Government';
+      if (/\bdewa\b|\baddc\b|\btaqa\b|\bsewa\b|\bfewa\b|etisalat|(?:^|\s)e&(?:\s|$)|\bdu\b|electricity|\bwater\b|\bgovt\b|government|municipality|tasheel|\bamer\b|\bicp\b|immigration|\bmoi\b|rta\s*fine|utility|telecom|postal/.test(m)) return 'Utilities, Telecom & Government';
       if (/amazon|aliexpress|temu|shein|ebay|marketplace|online/.test(m)) return 'Online Shopping & Marketplaces';
       return 'General Retail & Miscellaneous';
     }
@@ -2893,311 +2833,588 @@
       return new Date().toISOString().slice(0, 10);
     }
 
-    function parseStatementLines(rawText, fileName) {
-      const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      const upperAll = rawText.toUpperCase();
+    // ==================== STATEMENT ENGINE v2 ====================
+    // Layout-aware PDF text reconstruction + tolerant, token-based statement parser.
+    // Handles: year-less dates, any common date style, amounts with/without separators, (brackets), CR/DR/-/Debit-Credit columns,
+    // currency before/after amounts, wrapped & vertically-centred descriptions, rotated pages, split text fragments, Arabic digits.
 
-      let currency = state.baseCurrency;
-      if (upperAll.includes('AED') || upperAll.includes('AJMAN') || upperAll.includes('EMIRATES') || upperAll.includes('ABU DHABI') || upperAll.includes('DUBAI') || upperAll.includes('FIRST ABU DHABI') || upperAll.includes('ADCB') || upperAll.includes('MASHREQ')) {
-        currency = 'AED';
-      } else {
-        for (const curr of ['USD', 'EUR', 'GBP', 'INR', 'SAR', 'SGD']) {
-          if (upperAll.includes(curr)) { currency = curr; break; }
+    const MONTH_NUM = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    const MON_RX_SRC = '(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)';
+    const CCY_CODES = ['AED', 'USD', 'EUR', 'GBP', 'INR', 'SAR', 'SGD', 'QAR', 'KWD', 'BHD', 'OMR', 'CHF', 'JPY', 'CAD', 'AUD', 'CNY', 'HKD', 'THB', 'TRY', 'MYR', 'PKR', 'LKR', 'EGP', 'JOD', 'ZAR', 'NZD'];
+    const CCY_TOKEN_RX = new RegExp(`^(?:${CCY_CODES.join('|')}|DHS?|DIRHAMS?|RS\\.?|\u20B9)$`, 'i');
+    const CCY_GLUED_PREFIX_RX = new RegExp(`^(${CCY_CODES.join('|')}|DHS?|RS\\.?|\u20B9)(?=[\\d(+\\-])`, 'i');
+    const CCY_GLUED_SUFFIX_RX = new RegExp(`^(.*\\d)(${CCY_CODES.join('|')})$`, 'i');
+    const AMOUNT_BODY_RX = /^(?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2}$/;
+
+    const RX_DATE_ISO = /^(\d{4})([-\/.])(\d{1,2})\2(\d{1,2})(?!\d)/;
+    const RX_DATE_NUM = /^(\d{1,2})([-\/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d)/;
+    const RX_DATE_D_MON = new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?[\\s\\-\\/.]*(${MON_RX_SRC})(?![A-Za-z])`, 'i');
+    const RX_DATE_MON_D = new RegExp(`^(${MON_RX_SRC})(?![A-Za-z])[\\s\\-\\/.]*(\\d{1,2})(?:st|nd|rd|th)?(?!\\d)`, 'i');
+    const RX_DATE_NUM_NOYEAR = /^(\d{1,2})([\/-])(\d{1,2})(?![\d\/.\-])/;
+    const RX_MON_AHEAD = new RegExp(`^[\\s\\-\\/.]*${MON_RX_SRC}(?![A-Za-z])`, 'i');
+
+    const pad2 = n => String(n).padStart(2, '0');
+    const daysInMonthOf = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+
+    function normalizeStatementLine(s) {
+      return String(s == null ? '' : s)
+        .replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660))
+        .replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x06F0))
+        .replace(/\u066B/g, '.')
+        .replace(/\u066C/g, ',')
+        .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
+        .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\t]/g, ' ')
+        .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]/g, '')
+        .replace(/ {2,}/g, ' ')
+        .trim();
+    }
+
+    function countLetters(text) {
+      const cleaned = String(text || '')
+        .replace(/\b(?:AED|USD|EUR|GBP|SAR|INR|SGD|CR|DR)\b/gi, ' ')
+        .replace(/[X*]{3,}/gi, ' ');
+      const m = cleaned.match(/\p{L}/gu);
+      return m ? m.length : 0;
+    }
+
+    // ---------- date matching ----------
+    function parseYearAfterMonth(rest) {
+      let m = /^[\s\-\/.,]*(\d{4})(?!\d)/.exec(rest);
+      if (m) {
+        const y = +m[1];
+        if (y >= 1990 && y <= 2100) return { y, len: m[0].length };
+      }
+      m = /^(?:[\-\/.]|(?=\d))(\d{2})(?!\d)/.exec(rest);
+      if (m) return { y: 2000 + (+m[1]), len: m[0].length };
+      m = /^\s+(\d{2})(?!\d)(?=\s|$)/.exec(rest);
+      if (m) {
+        const y = 2000 + (+m[1]);
+        const nowY = new Date().getFullYear();
+        const after = rest.slice(m[0].length);
+        if (y >= nowY - 12 && y <= nowY + 1 && !RX_MON_AHEAD.test(after) && !RX_MON_AHEAD.test(rest.slice(m[0].length - 0).trimStart())) {
+          return { y, len: m[0].length };
+        }
+      }
+      return null;
+    }
+
+    function matchDate(s) {
+      let m, res = null;
+      if ((m = RX_DATE_ISO.exec(s))) {
+        res = { kind: 'iso', y: +m[1], m: +m[3], d: +m[4], len: m[0].length };
+      } else if ((m = RX_DATE_NUM.exec(s))) {
+        const yy = m[4].length === 2 ? 2000 + (+m[4]) : +m[4];
+        res = { kind: 'num', a: +m[1], b: +m[3], y: yy, len: m[0].length };
+      } else if ((m = RX_DATE_D_MON.exec(s))) {
+        const rest = s.slice(m[0].length);
+        const yr = parseYearAfterMonth(rest);
+        res = { kind: 'name', d: +m[1], m: MONTH_NUM[m[2].slice(0, 3).toLowerCase()], y: yr ? yr.y : null, len: m[0].length + (yr ? yr.len : 0) };
+      } else if ((m = RX_DATE_MON_D.exec(s))) {
+        const rest = s.slice(m[0].length);
+        let y = null, extra = 0;
+        const ym = /^\s*,?\s*(\d{4})(?!\d)/.exec(rest);
+        if (ym && +ym[1] >= 1990 && +ym[1] <= 2100) { y = +ym[1]; extra = ym[0].length; }
+        res = { kind: 'name', d: +m[2], m: MONTH_NUM[m[1].slice(0, 3).toLowerCase()], y, len: m[0].length + extra };
+      } else if ((m = RX_DATE_NUM_NOYEAR.exec(s))) {
+        res = { kind: 'num', a: +m[1], b: +m[3], y: null, len: m[0].length };
+      }
+      if (!res) return null;
+      if (!/^(?:$|[\s,;:)\]])/.test(s.slice(res.len))) return null;
+      return res;
+    }
+
+    function resolveDateParts(p, ctx) {
+      let d, m, y = p.y;
+      if (p.kind === 'iso') { m = p.m; d = p.d; }
+      else if (p.kind === 'name') { m = p.m; d = p.d; }
+      else {
+        const a = p.a, b = p.b;
+        if (a > 12 && b <= 12) { d = a; m = b; }
+        else if (b > 12 && a <= 12) { m = a; d = b; }
+        else if (ctx && ctx.dateOrder === 'mdy') { m = a; d = b; }
+        else { d = a; m = b; }
+      }
+      if (!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+      if (y == null) {
+        const anchor = ctx && ctx.anchorDate ? new Date(ctx.anchorDate + 'T00:00:00Z') : new Date();
+        const by = anchor.getUTCFullYear();
+        let best = null, bestDiff = Infinity;
+        for (const cand of [by - 1, by, by + 1]) {
+          if (d > daysInMonthOf(cand, m)) continue;
+          const diff = Math.abs(Date.UTC(cand, m - 1, d) - anchor.getTime());
+          if (diff < bestDiff) { best = cand; bestDiff = diff; }
+        }
+        if (best === null) return null;
+        y = best;
+      }
+      if (d > daysInMonthOf(y, m)) return null;
+      return `${y}-${pad2(m)}-${pad2(d)}`;
+    }
+
+    function findDatesInLine(line) {
+      const out = [];
+      let i = 0;
+      while (i < line.length) {
+        const prevCh = i > 0 ? line[i - 1] : ' ';
+        if (/[A-Za-z0-9]/.test(prevCh)) { i++; continue; }
+        const dm = matchDate(line.slice(i));
+        if (dm) { out.push({ ...dm, index: i, raw: line.slice(i, i + dm.len) }); i += dm.len; }
+        else i++;
+      }
+      return out;
+    }
+
+    function detectDateOrder(text) {
+      let dmy = 0, mdy = 0;
+      const rx = /(?:^|[^\d\/.\-])(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})(?![\d])/g;
+      let m;
+      while ((m = rx.exec(text))) {
+        const a = +m[1], b = +m[2];
+        if (a > 12 && b <= 12) dmy++;
+        else if (b > 12 && a <= 12) mdy++;
+      }
+      return mdy > dmy ? 'mdy' : 'dmy';
+    }
+
+    // ---------- amount matching ----------
+    function canonCcy(t) {
+      const u = String(t).toUpperCase().replace(/\.$/, '');
+      if (u === 'DH' || u === 'DHS' || u === 'DIRHAM' || u === 'DIRHAMS') return 'AED';
+      if (u === 'RS' || u === '\u20B9') return 'INR';
+      return u;
+    }
+    const isCcyToken = t => CCY_TOKEN_RX.test(t);
+    const isFlagToken = t => /^(?:CR|DR)\.?$/i.test(t);
+
+    function parseAmountToken(tok) {
+      let t = String(tok).replace(/[;,]+$/, '');
+      let credit = false, debit = false, ccy = null, m;
+      if ((m = /^(.*\d)(CR|DR)\.?$/i.exec(t))) { if (/cr/i.test(m[2])) credit = true; else debit = true; t = m[1]; }
+      if ((m = /^(.*\d)-$/.exec(t))) { credit = true; t = m[1]; }
+      if ((m = /^\((.+)\)$/.exec(t))) { credit = true; t = m[1]; }
+      if ((m = CCY_GLUED_PREFIX_RX.exec(t))) { ccy = canonCcy(m[1]); t = t.slice(m[0].length); }
+      if ((m = /^\((.+)\)$/.exec(t))) { credit = true; t = m[1]; }
+      if ((m = /^([+-])(.+)$/.exec(t))) { if (m[1] === '-') credit = true; t = m[2]; }
+      if (!ccy && (m = CCY_GLUED_SUFFIX_RX.exec(t))) { ccy = canonCcy(m[2]); t = m[1]; }
+      if (!AMOUNT_BODY_RX.test(t)) return null;
+      const value = parseFloat(t.replace(/,/g, ''));
+      if (!isFinite(value)) return null;
+      return { value, credit, debit, ccy };
+    }
+
+    function splitTrailingAmounts(tokens) {
+      const amounts = [];
+      let end = tokens.length;
+      while (end > 0) {
+        let j = end - 1, flag = null, ccyAfter = null;
+        if (isFlagToken(tokens[j])) { flag = /^cr/i.test(tokens[j]) ? 'CR' : 'DR'; j--; }
+        if (j > 0 && isCcyToken(tokens[j])) { ccyAfter = canonCcy(tokens[j]); j--; }
+        if (j < 0) break;
+        const a = parseAmountToken(tokens[j]);
+        if (!a) break;
+        let ccyBefore = null;
+        if (j >= 1 && isCcyToken(tokens[j - 1])) {
+          const beforeCcy = j >= 2 ? tokens[j - 2] : null;
+          const ambiguous = beforeCcy && (parseAmountToken(beforeCcy) || isFlagToken(beforeCcy));
+          if (!ambiguous) { ccyBefore = canonCcy(tokens[j - 1]); j--; }
+        }
+        amounts.unshift({
+          value: a.value,
+          credit: a.credit || flag === 'CR',
+          debit: a.debit || flag === 'DR',
+          ccy: a.ccy || ccyBefore || ccyAfter || null
+        });
+        end = j;
+      }
+      return { amounts, descTokens: tokens.slice(0, end) };
+    }
+
+    function parseLeadingAmount(tokens) {
+      let k = 0, ccy = null;
+      if (k < tokens.length && isCcyToken(tokens[k])) { ccy = canonCcy(tokens[k]); k++; }
+      if (k >= tokens.length) return null;
+      const a = parseAmountToken(tokens[k]);
+      if (!a) return null;
+      k++;
+      let flag = null;
+      if (k < tokens.length && isFlagToken(tokens[k])) { flag = /^cr/i.test(tokens[k]) ? 'CR' : 'DR'; k++; }
+      return { amount: { value: a.value, credit: a.credit || flag === 'CR', debit: a.debit || flag === 'DR', ccy: a.ccy || ccy }, used: k };
+    }
+
+    function isReferenceToken(t) {
+      if (/^[X*]{2,}\d{2,4}$/i.test(t)) return true;
+      if (!/^[A-Z0-9][A-Z0-9\-\/]{7,25}$/i.test(t)) return false;
+      const digits = (t.match(/\d/g) || []).length;
+      return digits >= 6;
+    }
+
+    // Break one text line into: leading date(s), description, trailing amount(s)
+    function analyzeLine(line, ctx) {
+      const out = { raw: line, dates: [], desc: '', descTokens: [], amounts: [] };
+      let work = line.trim();
+      let dm = matchDate(work);
+      if (!dm) {
+        const lead = /^(?:\d{1,3}|[X*]{2,}\d{2,4}|\d{4}[X* ]{4,12}\d{4})\s+(?=\S)/i.exec(work);
+        if (lead) {
+          const dm2 = matchDate(work.slice(lead[0].length));
+          if (dm2) { work = work.slice(lead[0].length); dm = dm2; }
+        }
+      }
+      while (dm && out.dates.length < 2) {
+        out.dates.push(dm);
+        work = work.slice(dm.len).replace(/^[\s,;]+/, '');
+        dm = matchDate(work);
+      }
+      let tokens = work.split(/\s+/).filter(Boolean);
+      if (out.dates.length) {
+        let guard = 0;
+        while (tokens.length > 1 && guard++ < 2 && isReferenceToken(tokens[0])) tokens.shift();
+      }
+      let sp = splitTrailingAmounts(tokens);
+      if (!sp.amounts.length && tokens.length > 1) {
+        const t2 = tokens.slice();
+        let popped = 0;
+        while (popped < 2 && t2.length > 1 && (/^\d{1,7}$/.test(t2[t2.length - 1]) || t2[t2.length - 1] === '-')) { t2.pop(); popped++; }
+        if (popped) {
+          const sp2 = splitTrailingAmounts(t2);
+          if (sp2.amounts.length) sp = sp2;
+        }
+      }
+      if (!sp.amounts.length && out.dates.length) {
+        const la = parseLeadingAmount(tokens);
+        if (la) sp = { amounts: [la.amount], descTokens: tokens.slice(la.used) };
+      }
+      out.amounts = sp.amounts;
+      out.descTokens = sp.descTokens;
+      out.desc = sp.descTokens.join(' ').replace(/\s{2,}/g, ' ').trim();
+      return out;
+    }
+
+    function pickBillingAmount(amounts, cardCcy) {
+      if (!amounts.length) return null;
+      const last = amounts[amounts.length - 1];
+      if (amounts.length > 1 && last.ccy && last.ccy !== cardCcy) {
+        for (let i = amounts.length - 2; i >= 0; i--) {
+          if (amounts[i].ccy === cardCcy) return amounts[i];
+        }
+      }
+      return last;
+    }
+
+    // ---------- classification ----------
+    const PAYMENT_WORDS_RX = /\b(payments?|pymts?|pmts?|paid|transfer|tfr|thank\s*you|received|auto\s*-?\s*pay|auto\s*-?\s*debit|direct\s*debit|standing\s*instruction|cheque|chq|cash\s*deposit|settlement|ibft)\b/i;
+    const STRONG_CREDIT_NO_FLAG_RX = /\b(payment\s*received|payments?\s*-?\s*thank\s*you|thank\s*you|online\s*payment|transfer\s*payment|refund|refunded|reversal|reversed|rebate|waiver|waived)\b/i;
+    const REFUND_WORDS_RX = /\b(refund(?:ed)?|reversal|reversed|rebate|waiver|waived|cash\s*back|cashback|adjustment|chargeback|dispute|returned?|credit\s*voucher|void(?:ed)?)\b/i;
+
+    function classifyEntryKind(desc, crDr) {
+      const low = String(desc || '').toLowerCase();
+      if (crDr === 'DR') return 'spend';
+      const isCredit = crDr === 'CR' || STRONG_CREDIT_NO_FLAG_RX.test(low);
+      if (!isCredit) return 'spend';
+      const strongPayment = /\b(payment\s*received|payments?\s*-?\s*thank\s*you|thank\s*you|online\s*payment|transfer\s*payment)\b/i.test(low);
+      if (REFUND_WORDS_RX.test(low) && !strongPayment) return 'reversal';
+      if (PAYMENT_WORDS_RX.test(low)) return 'payment';
+      return 'reversal';
+    }
+
+    const NON_TXN_DESC_RX = /^(?:(?:previous|prev\.?|opening|closing|new|current|ending|statement|outstanding|last\s*statement)\s*(?:statement\s*)?(?:balance|bal\.?)\b|balance\s*(?:brought|carried|b\/f|c\/f|forward)|(?:brought|carried)\s*forward|(?:sub\s*-?\s*)?total\s+(?:amount|payments?|purchases?|debits?|credits?|charges?|fees?|interest|profit|due|outstanding|spend|new|for|of|credit|cash|reward|cashback|points|balance|dr|cr)\b|(?:sub\s*-?\s*)?total\s*$|grand\s*total|subtotal|(?:total|minimum)\s*(?:amount|payment)?\s*due|min\.?\s*(?:payment\s*)?due|amount\s*due|credit\s*limit|available\s*(?:credit|limit|cash)|cash\s*limit|payment\s*due\s*date|due\s*date|statement\s*(?:date|period)|page\s*\d+\s*of)/i;
+    const SUMMARY_LINE_RX = /\b(amount\s*due|total\s*(?:amount\s*|outstanding\s*|current\s*|payment\s*)?due|minimum\s*(?:payment\s*|amount\s*)?due|min\.?\s*(?:pay(?:ment)?\s*)?due|previous\s*(?:statement\s*)?balance|opening\s*balance|closing\s*balance|new\s*balance|statement\s*balance|current\s*balance|ending\s*balance|total\s*outstanding|unbilled\s*(?:amount|balance)|balance\s*(?:brought|carried)\s*forward|credit\s*limit|available\s*(?:credit|cash|limit)|cash\s*limit|total\s*purchases|total\s*debits|total\s*credits|total\s*payments|sub\s*-?\s*total|grand\s*total|payment\s*due\s*date|due\s*date|statement\s*date|statement\s*period|card\s*number|page\s*\d+\s*of|brought\s*forward|carried\s*forward|installment\s*plan|instalment\s*plan|easy\s*payment\s*plan|reward\s*points|total\s*for\s*card)\b/i;
+    const TABLE_HEADER_RX = /\b(trans(?:action)?\.?\s*date|txn\s*date|posting\s*date|post\s*date|value\s*date|date)\b.*\b(description|particulars|merchant|details|narration|amount|debit|credit)\b/i;
+
+    // ---------- statement context (currency, dates, period) ----------
+    function detectStatementCurrency(text, fileName) {
+      const upper = text.toUpperCase();
+      const codes = ['AED', 'USD', 'EUR', 'GBP', 'INR', 'SAR', 'SGD'];
+      const score = {};
+      codes.forEach(c => {
+        const all = (upper.match(new RegExp(`\\b${c}\\b`, 'g')) || []).length;
+        const hdr = (upper.match(new RegExp(`\\(\\s*${c}\\s*\\)`, 'g')) || []).length;
+        score[c] = all + hdr * 6;
+      });
+      score.AED += (upper.match(/\b(?:DHS|DIRHAMS?)\b/g) || []).length;
+      score.INR += (upper.match(/\u20B9|\bRS\.?\s*\d/g) || []).length;
+      let best = null, bestScore = 0;
+      codes.forEach(c => { if (score[c] > bestScore) { best = c; bestScore = score[c]; } });
+      if (best) return best;
+      if (/AJMAN|EMIRATES|ABU DHABI|DUBAI|ADCB|MASHREQ|SHARJAH|RAKBANK|FAB\b|U\.?A\.?E/.test(upper + ' ' + String(fileName || '').toUpperCase())) return 'AED';
+      return state.baseCurrency;
+    }
+
+    function buildStatementContext(lines, fileName) {
+      const text = lines.join('\n');
+      const ctx = {
+        currency: detectStatementCurrency(text, fileName),
+        dateOrder: detectDateOrder(text),
+        anchorDate: null,
+        stmtDate: '',
+        dueDate: '',
+        periodText: '',
+        postFirst: false
+      };
+      const head = lines.slice(0, 90);
+
+      const labelDate = (rx) => {
+        for (let i = 0; i < head.length; i++) {
+          const m = rx.exec(head[i]);
+          if (!m) continue;
+          const after = head[i].slice(m.index + m[0].length).replace(/^[\s:\-.]*/, '');
+          const dm = matchDate(after);
+          if (dm) return { dm, line: i };
+        }
+        return null;
+      };
+      const stmtHit = labelDate(/statement\s*(?:closing\s*)?date/i);
+      const dueHit = labelDate(/(?:payment\s*)?due\s*date|pay\s*by|payment\s*due\s*on/i);
+      if (stmtHit) ctx.stmtDate = resolveDateParts(stmtHit.dm, ctx) || '';
+      if (dueHit) ctx.dueDate = resolveDateParts(dueHit.dm, ctx) || '';
+
+      // Header-label row followed by a values row (table style summary)
+      if (!ctx.stmtDate || !ctx.dueDate) {
+        for (let i = 0; i < head.length - 1; i++) {
+          const hl = head[i];
+          if (!/statement\s*date/i.test(hl) && !/due\s*date/i.test(hl)) continue;
+          if (findDatesInLine(hl).length) continue;
+          const labels = [];
+          const lrx = /statement\s*(?:closing\s*)?date|(?:payment\s*)?due\s*date/gi;
+          let lm;
+          while ((lm = lrx.exec(hl))) labels.push({ pos: lm.index, kind: /statement/i.test(lm[0]) ? 'stmt' : 'due' });
+          for (let k = i + 1; k <= i + 3 && k < head.length; k++) {
+            const ds = findDatesInLine(head[k]);
+            if (ds.length >= 1) {
+              labels.sort((a, b) => a.pos - b.pos);
+              labels.forEach((lab, idx) => {
+                const d = ds[idx] ? resolveDateParts(ds[idx], ctx) : null;
+                if (!d) return;
+                if (lab.kind === 'stmt' && !ctx.stmtDate) ctx.stmtDate = d;
+                if (lab.kind === 'due' && !ctx.dueDate) ctx.dueDate = d;
+              });
+              break;
+            }
+          }
+          if (ctx.stmtDate && ctx.dueDate) break;
         }
       }
 
-      const periodMatch = rawText.match(/(\d{1,2}[\-\/][A-Za-z0-9]{2,3}[\-\/]\d{2,4}\s*(?:to|\-|–)\s*\d{1,2}[\-\/][A-Za-z0-9]{2,3}[\-\/]\d{2,4})/i);
-      const statementPeriod = periodMatch ? periodMatch[1] : 'Uploaded Statement Cycle';
+      // Period
+      let periodEnd = '';
+      for (let i = 0; i < Math.min(lines.length, 120); i++) {
+        if (!/(period|cycle|from)\b/i.test(lines[i])) continue;
+        const ds = findDatesInLine(lines[i]);
+        if (ds.length >= 2) {
+          ctx.periodText = `${ds[0].raw} to ${ds[1].raw}`;
+          periodEnd = resolveDateParts(ds[1], ctx) || '';
+          break;
+        }
+      }
+      if (!ctx.periodText) {
+        const pm = text.match(/(\d{1,2}[\-\/][A-Za-z0-9]{2,3}[\-\/]\d{2,4}\s*(?:to|\-)\s*\d{1,2}[\-\/][A-Za-z0-9]{2,3}[\-\/]\d{2,4})/i);
+        if (pm) ctx.periodText = pm[1];
+      }
 
-      // Extract Header Statement Date, Payment Due Date, Total Amount Due & Minimum Due
-      const topHeaderBlock = lines.slice(0, 50).join('\n');
-      const dateToken = `(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[\\/\\-\\.]\\d{1,2}[\\/\\-\\.]\\d{2,4}|\\d{1,2}[\\-\\s][A-Za-z]{3}[\\-\\s]\\d{2,4})`;
-      let headerStmtDate = '';
-      let headerDueDate = '';
-      const stmtDateM = topHeaderBlock.match(new RegExp(`statement\\s*date\\s*[:\\-]?\\s*(${dateToken})`, 'i'));
-      if (stmtDateM) headerStmtDate = normalizeDateFlexible(stmtDateM[1]);
-      const dueDateM = topHeaderBlock.match(new RegExp(`(?:payment\\s*)?due\\s*date\\s*[:\\-]?\\s*(${dateToken})`, 'i'));
-      if (dueDateM) headerDueDate = normalizeDateFlexible(dueDateM[1]);
+      // Anchor for year-less dates
+      let latestExplicit = '';
+      for (let i = 0; i < Math.min(lines.length, 400); i++) {
+        for (const d of findDatesInLine(lines[i])) {
+          if (d.y == null) continue;
+          const iso = resolveDateParts(d, ctx);
+          if (iso && iso > latestExplicit && iso <= new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10)) latestExplicit = iso;
+        }
+      }
+      ctx.anchorDate = ctx.stmtDate || periodEnd || latestExplicit || null;
 
-      let prevBalance = 0;
-      let grossBilledProfit = 0;
-      let profitReversedAmount = 0;
-      let billedFxFee = 0;
-      let billedOtherFee = 0;
-      let billedRewards = 0;
-      const detectedSummaryAmounts = new Set();
+      // Which date column is the transaction date when two dates are printed?
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i];
+        if (!/date/i.test(l)) continue;
+        const tIdx = l.search(/\b(?:trans(?:action)?|txn|purchase)\b/i);
+        const pIdx = l.search(/\b(?:post(?:ing|ed)?|value|booking|entry|billing)\b/i);
+        if (tIdx >= 0 && pIdx >= 0 && !/\d/.test(l.replace(/\(.*?\)/g, ''))) {
+          ctx.postFirst = pIdx < tIdx;
+          break;
+        }
+      }
+      return ctx;
+    }
 
+    // ---------- main parser ----------
+    function parseStatementLines(rawText, fileName) {
+      rawText = String(rawText || '');
+      const lines = [], breakBefore = [], isMarker = [];
+      let pendingBreak = false;
+      rawText.split(/\r?\n/).forEach(raw => {
+        const l = normalizeStatementLine(raw);
+        if (!l) { pendingBreak = true; return; }
+        const marker = l.startsWith('--- PAGE ');
+        lines.push(l);
+        isMarker.push(marker);
+        breakBefore.push(pendingBreak || marker);
+        pendingBreak = marker;
+      });
+
+      const ctx = buildStatementContext(lines.filter((_, i) => !isMarker[i]), fileName);
+      const currency = ctx.currency;
+      const statementPeriod = ctx.periodText || 'Uploaded Statement Cycle';
+
+      let prevBalance = 0, grossBilledProfit = 0, profitReversedAmount = 0, billedFxFee = 0, billedOtherFee = 0, billedRewards = 0;
       const txs = [];
       const parsedRawLines = new Set();
+      const skippedLines = [];
+      const consumed = new Set();
       let txCounter = 1;
 
-      const summaryBoxRegex = /\b(amount\s*due|total\s*(?:amount\s*|outstanding\s*|current\s*|payment\s*)?due|minimum\s*(?:payment\s*|amount\s*)?due|min\.?\s*(?:pay(?:ment)?\s*)?due|previous\s*(?:statement\s*)?balance|opening\s*balance|closing\s*balance|new\s*balance|statement\s*balance|current\s*balance|ending\s*balance|total\s*outstanding|unbilled\s*(?:amount|balance)|balance\s*brought\s*forward|balance\s*carried\s*forward|credit\s*limit|available\s*credit|cash\s*limit|available\s*cash|total\s*purchases|total\s*debits|total\s*credits|total\s*payments|sub\s*total|subtotal|grand\s*total|payment\s*due\s*date|due\s*date|statement\s*date|statement\s*period|card\s*number|primary\s*card|supplementary\s*card|remaining\s*principl|principal\s*balance|page\s*\d+\s*of|brought\s*forward|carried\s*forward|credit\s*shield|installment\s*plan\s*summary|reward\s*points\s*summary|cashback\s*summary)\b/i;
+      const cashbackSummaryRegex = /\b(cashback\s*earned|total\s*cashback|noon\s*credits?\s*earned|rewards?\s*earned|points?\s*earned|cashback\s*credited|bonus\s*cashback|net\s*cashback|total\s*rewards\s*earned)\b.*?(\d{1,3}(?:,\d{3})*\.\d{2})/i;
 
-      const summaryHeaderContextRegex = /\b(statement\s*date|payment\s*due\s*date|total\s*amount\s*due|minimum\s*(?:payment\s*)?due|min\.?\s*due|credit\s*limit|available\s*(?:credit|limit)|account\s*summary)\b/i;
+      const infos = lines.map((l, i) => (isMarker[i] ? null : analyzeLine(l, ctx)));
 
-      const tableHeaderRegex = /\b(transaction\s*date|txn\s*date|posting\s*date|post\s*date)\b.*\b(description|particulars|merchant|details|amount)\b/i;
+      const isTextOnly = (idx) => {
+        if (idx < 0 || idx >= lines.length || isMarker[idx] || consumed.has(idx)) return false;
+        const inf = infos[idx];
+        if (!inf || inf.dates.length || inf.amounts.length) return false;
+        if (countLetters(inf.desc) < 2 || lines[idx].length > 90) return false;
+        if (SUMMARY_LINE_RX.test(lines[idx]) || TABLE_HEADER_RX.test(lines[idx]) || /\b(page\s*\d+|continued|end of statement|total)\b/i.test(lines[idx])) return false;
+        return true;
+      };
 
-      const cashbackSummaryRegex = /\b(cashback\s*earned|total\s*cashback|noon\s*credits?\s*earned|rewards?\s*earned|points?\s*earned|cashback\s*credited|bonus\s*cashback|net\s*cashback|cashback\s*earned\s*this\s*month|total\s*rewards\s*earned)\b.*?(\d{1,3}(?:,\d{3})*\.\d{2})/i;
+      function emitRow(row, idxs) {
+        const picked = pickBillingAmount(row.amounts, currency);
+        if (!picked || !(picked.value > 0)) return false;
+        let desc = row.desc.replace(/\s+/g, ' ').trim();
+        // strip leftover foreign sub-amount remnants at the end ("... USD 45.00")
+        desc = desc.replace(/\s+(?:USD|EUR|GBP|SAR|INR|SGD|AED)\s*\d{1,3}(?:,\d{3})*\.\d{2}\s*$/i, '').trim();
+        const dates = row.dates;
+        const dateParts = (dates.length > 1 && ctx.postFirst) ? dates[1] : dates[0];
+        const txDate = resolveDateParts(dateParts, ctx);
+        if (!txDate) return false;
 
-      const amtToken = `([\\-+])?\\s*(?:(AED|USD|EUR|GBP|INR|SAR|SGD)\\s*)?(\\d{1,3}(?:,\\d{3})*\\.\\d{2})\\s*(CR|DR|\\-)?`;
+        if (NON_TXN_DESC_RX.test(desc)) {
+          if (/^(?:previous|prev|opening|last\s*statement|brought|balance\s*brought)/i.test(desc) && picked.value > 0) prevBalance = picked.value;
+          idxs.forEach(i => { consumed.add(i); parsedRawLines.add(lines[i]); });
+          return true;
+        }
+        if (countLetters(desc) < 2) {
+          // no description at all: treat as dated summary row when it has multiple amounts or two far-apart dates
+          let gap = 0;
+          if (dates.length > 1) {
+            const a = resolveDateParts(dates[0], ctx), b = resolveDateParts(dates[1], ctx);
+            if (a && b) gap = Math.abs((new Date(b) - new Date(a)) / 86400000);
+          }
+          if (row.amounts.length > 1 || gap >= 14) return false;
+          desc = 'Statement line (no description)';
+        }
+        if (row.amounts.length >= 3) return false; // instalment / summary tables
 
-      const dualDateRegex = new RegExp(`^(${dateToken})\\s+(${dateToken})\\s+(?:[A-Z0-9]{8,26}\\s+)?(.+?)\\s+${amtToken}$`, 'i');
-      const singleDateRegex = new RegExp(`^(${dateToken})\\s+(?:[A-Z0-9]{8,26}\\s+)?(.+?)\\s+${amtToken}$`, 'i');
-      const dateAmtFirstRegex = new RegExp(`^(${dateToken})(?:\\s+${dateToken})?\\s+${amtToken}\\s+(.+)$`, 'i');
-
-      function countMeaningfulLetters(text) {
-        const cleaned = String(text || '')
-          .replace(new RegExp(dateToken, 'gi'), ' ')
-          .replace(/\b(AED|USD|EUR|GBP|SAR|INR|SGD|CR|DR)\b/gi, ' ')
-          .replace(/[X\*]{3,}/gi, ' ')
-          .replace(/[^A-Za-z]/g, '');
-        return cleaned.length;
+        idxs.forEach(i => { consumed.add(i); parsedRawLines.add(lines[i]); });
+        const crDr = picked.credit ? 'CR' : (picked.debit ? 'DR' : '');
+        processRow({ txDate, desc, txCurr: (picked.ccy || currency).toUpperCase(), amt: picked.value, crDr });
+        return true;
       }
 
       for (let i = 0; i < lines.length; i++) {
+        if (isMarker[i] || consumed.has(i)) continue;
         const line = lines[i];
-        const nextLine = lines[i + 1] || '';
-        if (/\b(amount\s*due|total\s*(?:amount\s*)?due|minimum\s*(?:payment\s*)?due|min\.?\s*due|closing\s*balance|new\s*balance|previous\s*balance|credit\s*limit)\b/i.test(line)) {
-          const nums = (line + ' ' + nextLine).match(/\d{1,3}(?:,\d{3})*\.\d{2}/g);
-          if (nums) nums.forEach(n => detectedSummaryAmounts.add(parseFloat(n.replace(/,/g, ''))));
+        const info = infos[i];
+
+        if (!info.dates.length) {
+          if (TABLE_HEADER_RX.test(line)) { parsedRawLines.add(line); continue; }
+          // previous balance (same line, or table-style header + values row)
+          const pb = line.match(/\b(?:previous|opening|last)\s*(?:statement\s*)?balance\b.*?(\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})/i);
+          if (pb) { prevBalance = parseFloat(pb[1].replace(/,/g, '')) || prevBalance; parsedRawLines.add(line); continue; }
+          if (/\b(?:previous|opening)\s*(?:statement\s*)?balance\b/i.test(line) && i + 1 < lines.length && !isMarker[i + 1]) {
+            const labelsRx = /\b(?:previous\s*(?:statement\s*)?balance|opening\s*balance|payments?(?:\s*(?:&|and)\s*credits)?|purchases?|new\s*charges|charges|fees?|interest|profit|cash\s*advances?|total\s*(?:amount\s*)?due|new\s*balance|closing\s*balance)\b/gi;
+            const labs = []; let lm;
+            while ((lm = labelsRx.exec(line))) labs.push(lm[0]);
+            const nums = (lines[i + 1].match(/\(?-?\d{1,3}(?:,\d{3})*\.\d{2}\)?/g) || []);
+            const idx = labs.findIndex(l => /previous|opening/i.test(l));
+            if (idx >= 0 && nums.length >= labs.length && nums[idx]) {
+              prevBalance = parseFloat(nums[idx].replace(/[(),-]/g, '')) || prevBalance;
+              parsedRawLines.add(line); parsedRawLines.add(lines[i + 1]);
+            }
+          }
+          const cb = line.match(cashbackSummaryRegex);
+          if (cb) { billedRewards += parseFloat(cb[2].replace(/,/g, '')) || 0; parsedRawLines.add(line); continue; }
+          if (SUMMARY_LINE_RX.test(line)) { parsedRawLines.add(line); continue; }
+          if (/\d+\.\d{2}/.test(line) && !isTextOnly(i)) skippedLines.push(line);
+          continue;
+        }
+
+        // ---- a line that starts with a date ----
+        const row = { dates: info.dates, desc: info.desc, amounts: info.amounts.slice() };
+        const idxs = [i];
+
+        if (!row.amounts.length) {
+          // wrapped row: amount arrives on one of the following lines
+          for (let j = i + 1; j <= i + 3 && j < lines.length; j++) {
+            if (isMarker[j] || consumed.has(j) || infos[j].dates.length) break;
+            if (breakBefore[j] && j > i + 1) break;
+            if (SUMMARY_LINE_RX.test(lines[j]) || TABLE_HEADER_RX.test(lines[j])) break;
+            idxs.push(j);
+            if (infos[j].amounts.length) {
+              row.amounts = infos[j].amounts.slice();
+              row.desc = `${row.desc} ${infos[j].desc}`.trim();
+              break;
+            }
+            if (countLetters(infos[j].desc) < 1) { idxs.pop(); break; }
+            row.desc = `${row.desc} ${infos[j].desc}`.trim();
+          }
+          if (!row.amounts.length) { if (/\d+\.\d{2}/.test(line)) skippedLines.push(line); continue; }
+        } else if (countLetters(row.desc) < 2) {
+          // description lives on neighbouring (vertically centred / wrapped) lines
+          const parts = [];
+          if (i > 0 && !breakBefore[i] && isTextOnly(i - 1)) { parts.push(infos[i - 1].desc); idxs.push(i - 1); }
+          if (i + 1 < lines.length && !breakBefore[i + 1] && isTextOnly(i + 1)) { parts.push(infos[i + 1].desc); idxs.push(i + 1); }
+          if (parts.length) row.desc = parts.join(' ');
+        }
+
+        if (!emitRow(row, idxs)) {
+          if (/\d+\.\d{2}/.test(line)) skippedLines.push(line);
         }
       }
 
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-
-        if (line.startsWith('--- PAGE ')) {
-          continue;
-        }
-
-        if (tableHeaderRegex.test(line)) {
-          parsedRawLines.add(line);
-          continue;
-        }
-
-        const prevBalMatch = line.match(/\b(?:previous|opening)\s*(?:statement\s*)?balance\b.*?(\d{1,3}(?:,\d{3})*\.\d{2})/i);
-        if (prevBalMatch) {
-          prevBalance = parseFloat(prevBalMatch[1].replace(/,/g, '')) || prevBalance;
-          parsedRawLines.add(line);
-          continue;
-        }
-
-        const cbMatch = line.match(cashbackSummaryRegex);
-        if (cbMatch && !dualDateRegex.test(line)) {
-          billedRewards += parseFloat(cbMatch[2].replace(/,/g, '')) || 0;
-          parsedRawLines.add(line);
-          continue;
-        }
-
-        // Layer D: Block explicit summary box lines
-        if (summaryBoxRegex.test(line)) continue;
-
-        // Layer A: Summary Header Context Check (if 1-2 lines above is a summary header and this line has < 3 real merchant letters)
-        const prev1 = lines[i - 1] || '';
-        const prev2 = lines[i - 2] || '';
-        if ((summaryHeaderContextRegex.test(prev1) || summaryHeaderContextRegex.test(prev2)) && countMeaningfulLetters(line) < 3) {
-          continue;
-        }
-
-        let matched = false;
-        const mDual = line.match(dualDateRegex);
-        if (mDual) {
-          const d1 = normalizeDateFlexible(mDual[1]);
-          const d2 = normalizeDateFlexible(mDual[2]);
-          const dayDiff = Math.round((new Date(d2) - new Date(d1)) / 86400000);
-          const looksLikeInstallment = /\b(installment|epp|emi|plan)\b/i.test(mDual[3]);
-
-          // Layer C: Block repeated (Statement Date, Payment Due Date) summary rows (exact match OR 15+ day gap without installment keyword)
-          if (
-            (headerStmtDate && headerDueDate && d1 === headerStmtDate && d2 === headerDueDate) ||
-            (dayDiff >= 15 && !looksLikeInstallment)
-          ) {
-            continue;
-          }
-          matched = true;
-          parsedRawLines.add(line);
-          const signOrSuffix = ((mDual[4] === '-' || mDual[7] === '-') ? 'CR' : (mDual[7] || '')).toUpperCase();
-          processRow({
-            txDate: d1,
-            desc: mDual[3].trim(),
-            txCurr: (mDual[5] || currency).toUpperCase(),
-            amt: parseFloat(mDual[6].replace(/,/g, '')),
-            crDr: signOrSuffix,
-            hasDualDate: true
-          });
-        }
-
-        if (!matched) {
-          const mSingle = line.match(singleDateRegex);
-          if (mSingle) {
-            matched = true;
-            parsedRawLines.add(line);
-            let desc = mSingle[2].trim();
-            if (lines[i + 1]) {
-              const subMatch = lines[i + 1].match(/^([A-Za-z0-9\s\.\-&]+?)\s+\d{1,3}(?:,\d{3})*\.\d{2}$/);
-              if (subMatch && !/remaining/i.test(subMatch[1])) desc = `${desc} ${subMatch[1].trim()}`;
-            }
-            const signOrSuffix = ((mSingle[3] === '-' || mSingle[6] === '-') ? 'CR' : (mSingle[6] || '')).toUpperCase();
-            processRow({
-              txDate: normalizeDateFlexible(mSingle[1]),
-              desc,
-              txCurr: (mSingle[4] || currency).toUpperCase(),
-              amt: parseFloat(mSingle[5].replace(/,/g, '')),
-              crDr: signOrSuffix,
-              hasDualDate: false
-            });
-          }
-        }
-
-        if (!matched) {
-          const mAmtFirst = line.match(dateAmtFirstRegex);
-          if (mAmtFirst) {
-            matched = true;
-            parsedRawLines.add(line);
-            const signOrSuffix = ((mAmtFirst[2] === '-' || mAmtFirst[5] === '-') ? 'CR' : (mAmtFirst[5] || '')).toUpperCase();
-            processRow({
-              txDate: normalizeDateFlexible(mAmtFirst[1]),
-              desc: mAmtFirst[6].trim(),
-              txCurr: (mAmtFirst[3] || currency).toUpperCase(),
-              amt: parseFloat(mAmtFirst[4].replace(/,/g, '')),
-              crDr: signOrSuffix,
-              hasDualDate: false
-            });
-          }
-        }
-
-        // Handle wrapped 2-line rows
-        if (!matched && lines[i + 1] && !lines[i + 1].startsWith('--- PAGE ')) {
-          const startDateMatch = line.match(new RegExp(`^(${dateToken})(?:\\s+${dateToken})?\\s+(?:[A-Z0-9]{8,26}\\s+)?([A-Za-z].{2,})$`, 'i'));
-          const nextAmtMatch = lines[i + 1].match(new RegExp(`^${amtToken}$`, 'i'));
-          if (startDateMatch && nextAmtMatch) {
-            matched = true;
-            parsedRawLines.add(line);
-            parsedRawLines.add(lines[i + 1]);
-            const signOrSuffix = ((nextAmtMatch[1] === '-' || nextAmtMatch[4] === '-') ? 'CR' : (nextAmtMatch[4] || '')).toUpperCase();
-            processRow({
-              txDate: normalizeDateFlexible(startDateMatch[1]),
-              desc: startDateMatch[2].trim(),
-              txCurr: (nextAmtMatch[2] || currency).toUpperCase(),
-              amt: parseFloat(nextAmtMatch[3].replace(/,/g, '')),
-              crDr: signOrSuffix,
-              hasDualDate: false
-            });
-            i++;
-          } else {
-            const dateOnlyMatch = line.match(new RegExp(`^(${dateToken})(?:\\s+${dateToken})?$`, 'i'));
-            const nextDescAmtMatch = lines[i + 1].match(new RegExp(`^(?:[A-Z0-9]{8,26}\\s+)?(.+?)\\s+${amtToken}$`, 'i'));
-            if (dateOnlyMatch && nextDescAmtMatch && !summaryBoxRegex.test(lines[i + 1])) {
-              matched = true;
-              parsedRawLines.add(line);
-              parsedRawLines.add(lines[i + 1]);
-              const signOrSuffix = ((nextDescAmtMatch[2] === '-' || nextDescAmtMatch[5] === '-') ? 'CR' : (nextDescAmtMatch[5] || '')).toUpperCase();
-              processRow({
-                txDate: normalizeDateFlexible(dateOnlyMatch[1]),
-                desc: nextDescAmtMatch[1].trim(),
-                txCurr: (nextDescAmtMatch[3] || currency).toUpperCase(),
-                amt: parseFloat(nextDescAmtMatch[4].replace(/,/g, '')),
-                crDr: signOrSuffix,
-                hasDualDate: false
-              });
-              i++;
-            }
-          }
-        }
-      }
-
-      function processRow({ txDate, desc, txCurr, amt, crDr, hasDualDate }) {
+      function processRow({ txDate, desc, txCurr, amt, crDr }) {
         if (!amt || amt <= 0 || desc.length < 2) return;
-
-        // Strip trailing mid-line foreign currency sub-amounts (e.g. "USD 45.00") so merchant name stays clean
-        desc = desc.replace(/\s+(?:USD|EUR|GBP|SAR|INR|SGD|AED)\s+\d{1,3}(?:,\d{3})*\.\d{2}\s*$/i, '').trim();
         const low = desc.toLowerCase();
+        if (SUMMARY_LINE_RX.test(low) && !/\b(credit\s*shield)\b/.test(low) && NON_TXN_DESC_RX.test(low)) return;
+        const mkTx = (category, entryKind) => txs.push({
+          id: `tx-${Date.now()}-${txCounter++}`,
+          date: txDate,
+          merchant: desc.slice(0, 65),
+          category,
+          entryKind,
+          origCurrency: txCurr || currency,
+          origAmount: amt
+        });
 
-        if (summaryBoxRegex.test(low)) return;
-        // Layer B: Cleaned Merchant Text Guard (rejects numeric/masked-card/currency-only summary rows)
-        if (countMeaningfulLetters(desc) < 3) return;
-        if (!hasDualDate && detectedSummaryAmounts.has(amt)) return;
-
-        // Cashback / Reward credit lines
         if (/\b(cashback\s*earned|cashback\s*credited|ultracash|noon\s*credits?\s*earned|reward\s*redeemed|cashback\s*credit|cashback\s*rebate)\b/i.test(low) && (crDr === 'CR' || /\b(cashback|reward|credit|rebate)\b/i.test(low))) {
           billedRewards += amt;
           return;
         }
 
-        // Islamic Reversal Keywords: SPECIAL DEPOSIT ACCOUNT PROFIT & BONUS (when credit/reversal or alongside profit/deposit)
         const isSpecialDepositReversal = /\b(special\s*deposit\s*account\s*profit)\b/i.test(low)
           || (/\bbonus\b/i.test(low) && (crDr === 'CR' || /\b(profit|deposit|waiver|rebate|reversal)\b/i.test(low)));
-
         if (isSpecialDepositReversal) {
           profitReversedAmount += amt;
-          txs.push({
-            id: `tx-${Date.now()}-${txCounter++}`,
-            date: txDate,
-            merchant: desc.slice(0, 65),
-            category: 'Insurance & Financial Services',
-            entryKind: 'reversal',
-            origCurrency: currency,
-            origAmount: amt
-          });
+          mkTx('Insurance & Financial Services', 'reversal');
           return;
         }
 
-        const isProfitOrInterest = /\b(profit\s*on\s*deposit|murabaha|murabha|profit\s*charge|monthly\s*profit|finance\s*charge|retail\s*interest|interest\s*charge|profit\s*reversal|profit\s*rebate|profit\s*waiver)\b/i.test(low);
-        const isFeeLine = /\b(late\s*payment\s*fee|over\s*limit\s*fee|annual\s*fee|membership\s*fee|card\s*fee|foreign\s*currency\s*fee|fx\s*fee|vat\s*on\s*fee|vat\s*on\s*profit|vat\s*charges?|admin\s*fee|processing\s*fee|installment\s*fee|epp\s*fee)\b/i.test(low);
-
-        // STRICT REVERSAL CHECK: A profit/fee line is ONLY a reversal if it carries CR, minus '-', or explicit reversal/rebate/waiver/refund wording
+        const isProfitOrInterest = /\b(profit\s*on\s*deposit|murabaha|murabha|profit\s*charge|monthly\s*profit|finance\s*charges?|retail\s*interest|interest\s*charges?|profit\s*reversal|profit\s*rebate|profit\s*waiver|interest\s*on\s*purchases?)\b/i.test(low);
+        const isFeeLine = /\b(late\s*payment\s*fee|late\s*fee|over\s*-?\s*limit\s*fee|annual\s*fee|membership\s*fee|renewal\s*fee|card\s*fee|foreign\s*currency\s*(?:conversion\s*)?(?:fee|charge|markup)|fx\s*fee|currency\s*conversion\s*(?:fee|charge)|vat\s*on\s*(?:fee|profit|interest)s?|vat\s*charges?|admin\s*fee|processing\s*fee|installment\s*fee|instalment\s*fee|epp\s*fee|credit\s*shield|payment\s*protection|card\s*protection|sms\s*alert\s*fee|cash\s*advance\s*fee|service\s*charges?|returned\s*cheque\s*fee)\b/i.test(low);
         const hasExplicitReversalFlag = crDr === 'CR' || /\b(reversal|reversed|rebate|waiver|waived|refund|credit\s*adjustment)\b/i.test(low);
 
         if (isProfitOrInterest) {
-          if (hasExplicitReversalFlag) {
-            profitReversedAmount += amt;
-            txs.push({
-              id: `tx-${Date.now()}-${txCounter++}`,
-              date: txDate,
-              merchant: desc.slice(0, 65),
-              category: 'Insurance & Financial Services',
-              entryKind: 'reversal',
-              origCurrency: currency,
-              origAmount: amt
-            });
-          } else {
-            grossBilledProfit += amt;
-          }
+          if (hasExplicitReversalFlag) { profitReversedAmount += amt; mkTx('Insurance & Financial Services', 'reversal'); }
+          else grossBilledProfit += amt;
           return;
         }
-
         if (isFeeLine) {
-          if (hasExplicitReversalFlag) {
-            billedOtherFee = Math.max(0, billedOtherFee - amt);
-            txs.push({
-              id: `tx-${Date.now()}-${txCounter++}`,
-              date: txDate,
-              merchant: desc.slice(0, 65),
-              category: 'Insurance & Financial Services',
-              entryKind: 'reversal',
-              origCurrency: currency,
-              origAmount: amt
-            });
-          } else if (/foreign\s*currency|fx\s*fee/i.test(low)) {
-            billedFxFee += amt;
-          } else {
-            billedOtherFee += amt;
-          }
+          if (hasExplicitReversalFlag) { billedOtherFee = Math.max(0, billedOtherFee - amt); mkTx('Insurance & Financial Services', 'reversal'); }
+          else if (/foreign\s*currency|fx\s*fee|currency\s*conversion/i.test(low)) billedFxFee += amt;
+          else billedOtherFee += amt;
           return;
         }
 
-        const isPaymentOrRefundCredit = crDr === 'CR' || /\b(payment\s*received|online\s*payment|transfer\s*payment|thank\s*you|refund|reversal|rebate|waiver)\b/i.test(low);
-        const isRefundOrReversal = isPaymentOrRefundCredit && /\b(refund|reversal|rebate|waiver|cashback)\b/i.test(low);
-
-        txs.push({
-          id: `tx-${Date.now()}-${txCounter++}`,
-          date: txDate,
-          merchant: desc.slice(0, 65),
-          category: guessCategoryFromMerchant(desc),
-          entryKind: isRefundOrReversal ? 'reversal' : (isPaymentOrRefundCredit ? 'payment' : 'spend'),
-          origCurrency: currency,
-          origAmount: amt
-        });
+        const kind = classifyEntryKind(desc, crDr);
+        mkTx(kind === 'spend' ? guessCategoryFromMerchant(desc) : guessCategoryFromMerchant(desc), kind);
       }
 
       const profile = detectIssuerAndCardProfile(rawText, fileName, currency);
@@ -3229,8 +3446,277 @@
         verifiedOverrides: {},
         categoryRules: profile.categoryRules,
         transactions: txs,
-        _parsedRawLines: parsedRawLines
+        _parsedRawLines: parsedRawLines,
+        _skippedLines: skippedLines
       };
+    }
+
+    // ---------- PDF extraction ----------
+    const PDF_AMOUNT_ONLY_RX = /^\(?-?(?:AED|USD|EUR|GBP|INR|SAR|SGD)?\s*(?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2}\)?$/i;
+
+    function tagCreditColumns(rows) {
+      let debitHdr = null, creditHdr = null;
+      const right = it => it.x + it.w;
+      const centre = it => it.x + it.w / 2;
+      for (const r of rows) {
+        const strs = r.items.map(i => i.str.trim());
+        const dH = r.items.find(i => /^(?:debits?|withdrawals?|charges?)$/i.test(i.str.trim()));
+        const cH = r.items.find(i => /^(?:credits?|deposits?|payments?)$/i.test(i.str.trim()));
+        const hasLabel = strs.some(s => /^(?:trans(?:action)?\.?\s*date|txn\s*date|date|post(?:ing)?\s*date|value\s*date|description|details|particulars|narration|transaction\s*details)$/i.test(s));
+        if (dH && cH && hasLabel && Math.abs(dH.x - cH.x) > 25) { debitHdr = dH; creditHdr = cH; continue; }
+        if (hasLabel && !(dH && cH)) { debitHdr = creditHdr = null; continue; }
+        if (!creditHdr) continue;
+        for (const it of r.items) {
+          if (!PDF_AMOUNT_ONLY_RX.test(it.str.trim())) continue;
+          const dist = h => Math.min(Math.abs(right(it) - right(h)), Math.abs(centre(it) - centre(h)), Math.abs(it.x - h.x));
+          if (dist(creditHdr) < dist(debitHdr)) it.str = it.str.trimEnd() + ' CR';
+        }
+      }
+    }
+
+    async function extractTextFromPdfWithLayout(file) {
+      if (!window.pdfjsLib) throw new Error('PDF engine still loading — please retry in 1 second.');
+      const arrayBuffer = await file.arrayBuffer();
+      let password = undefined;
+      let retry = false;
+
+      while (true) {
+        let pdf;
+        try {
+          const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer.slice(0)), password });
+          pdf = await loadingTask.promise;
+        } catch (err) {
+          if (err && err.name === 'PasswordException') {
+            password = await promptForPdfPassword(file.name, retry);
+            if (password === null) throw new Error('Skipped password-protected PDF');
+            retry = true;
+            continue;
+          }
+          throw err;
+        }
+
+        const pagesOut = [];
+        let totalItems = 0;
+        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+          setIngestionProgress(true, `Reconstructing table rows from ${file.name} (Page ${pageNum}/${pdf.numPages})...`, (pageNum / pdf.numPages) * 80);
+          const page = await pdf.getPage(pageNum);
+          const viewport = page.getViewport({ scale: 1 });
+          const content = await page.getTextContent();
+
+          // 1) positions in viewport space (honours /Rotate), glyph orientation per item
+          const raw = [];
+          const charsByQuarter = [0, 0, 0, 0];
+          for (const it of content.items) {
+            if (!it || typeof it.str !== 'string' || !it.str.trim()) continue;
+            const tx = pdfjsLib.Util.transform(viewport.transform, it.transform);
+            const ang = Math.atan2(tx[1], tx[0]);
+            const qf = ang / (Math.PI / 2);
+            const q = ((Math.round(qf) % 4) + 4) % 4;
+            if (Math.abs(qf - Math.round(qf)) > 0.12) continue; // diagonal watermark text
+            const h = Math.hypot(tx[2], tx[3]) || Math.abs(it.height) || 8;
+            raw.push({ str: it.str, ex: tx[4], ey: tx[5], w: Math.abs(it.width) || it.str.length * h * 0.5, h, q });
+            charsByQuarter[q] += it.str.length;
+          }
+          totalItems += raw.length;
+
+          // 2) rotate into reading frame of the dominant text direction
+          const dom = charsByQuarter.indexOf(Math.max(...charsByQuarter));
+          const cs = [1, 0, -1, 0][dom], sn = [0, 1, 0, -1][dom];
+          const items = raw.filter(r => r.q === dom).map(r => ({
+            str: r.str, w: r.w, h: r.h,
+            x: r.ex * cs + r.ey * sn,
+            y: -r.ex * sn + r.ey * cs
+          }));
+
+          // 3) drop faux-bold duplicates drawn on top of each other
+          items.sort((a, b) => a.y - b.y || a.x - b.x);
+          const dedup = [];
+          for (const it of items) {
+            let dup = false;
+            for (let k = dedup.length - 1; k >= 0 && k >= dedup.length - 12; k--) {
+              const p = dedup[k];
+              if (p.str === it.str && Math.abs(p.x - it.x) < 1.6 && Math.abs(p.y - it.y) < 1.6) { dup = true; break; }
+            }
+            if (!dup) dedup.push(it);
+          }
+
+          // 4) cluster into visual rows
+          const rows = [];
+          for (const it of dedup) {
+            let target = null;
+            for (let k = rows.length - 1; k >= 0 && k >= rows.length - 2; k--) {
+              const r = rows[k];
+              const tol = Math.max(1.2, 0.42 * Math.min(r.h, it.h));
+              if (Math.abs(it.y - r.y) <= tol) { target = r; break; }
+            }
+            if (!target) { target = { y: it.y, h: it.h, items: [], sumY: 0 }; rows.push(target); }
+            target.items.push(it);
+            target.sumY += it.y;
+            target.y = target.sumY / target.items.length;
+            target.h = Math.max(target.h, it.h);
+          }
+          rows.sort((a, b) => a.y - b.y);
+          rows.forEach(r => r.items.sort((a, b) => a.x - b.x));
+
+          tagCreditColumns(rows);
+
+          // 5) vertical gap analysis (paragraph breaks) + gap-aware joins
+          const gaps = [];
+          for (let k = 1; k < rows.length; k++) gaps.push(rows[k].y - rows[k - 1].y);
+          const sortedGaps = gaps.slice().sort((a, b) => a - b);
+          const q30 = sortedGaps.length ? sortedGaps[Math.floor(sortedGaps.length * 0.3)] : 0;
+          const breakGap = q30 > 0 ? q30 * 1.7 : Infinity;
+
+          const outLines = [];
+          rows.forEach((r, k) => {
+            if (k > 0 && gaps[k - 1] > breakGap) outLines.push('');
+            let line = '';
+            let prevEnd = null;
+            for (const it of r.items) {
+              if (prevEnd !== null) {
+                const gap = it.x - prevEnd;
+                const endsWs = /\s$/.test(line), startsWs = /^\s/.test(it.str);
+                if (gap > r.h * 0.1 && !endsWs && !startsWs) line += ' ';
+              }
+              line += it.str;
+              prevEnd = it.x + it.w;
+            }
+            outLines.push(normalizeStatementLine(line));
+          });
+          pagesOut.push(`--- PAGE ${pageNum} ---\n` + outLines.join('\n'));
+        }
+
+        try { await pdf.destroy(); } catch (_) {}
+        if (totalItems < 5) {
+          throw new Error('No selectable text found in this PDF (it looks like a scanned image). Download the statement again from your bank app/portal, or export it as Excel/CSV.');
+        }
+        return pagesOut.join('\n');
+      }
+    }
+
+    // ---------- spreadsheet / CSV extraction ----------
+    function detectDelimiter(text) {
+      const sample = text.split(/\r?\n/).slice(0, 8).join('\n');
+      const counts = { ',': (sample.match(/,/g) || []).length, ';': (sample.match(/;/g) || []).length, '\t': (sample.match(/\t/g) || []).length, '|': (sample.match(/\|/g) || []).length };
+      return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+    }
+
+    function parseDelimited(text, delim) {
+      const rows = [];
+      let row = [], field = '', inQ = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (inQ) {
+          if (ch === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else inQ = false; }
+          else field += ch;
+        } else if (ch === '"') inQ = true;
+        else if (ch === delim) { row.push(field); field = ''; }
+        else if (ch === '\n' || ch === '\r') {
+          if (ch === '\r' && text[i + 1] === '\n') i++;
+          row.push(field); field = ''; rows.push(row); row = [];
+        } else field += ch;
+      }
+      if (field.length || row.length) { row.push(field); rows.push(row); }
+      return rows;
+    }
+
+    function cellText(cell) {
+      if (cell && typeof cell === 'object') return String(cell.s == null ? '' : cell.s);
+      return String(cell == null ? '' : cell);
+    }
+
+    function formatAmountCell(cell) {
+      if (cell && typeof cell === 'object' && typeof cell.n === 'number') {
+        return cell.n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+      const s = cellText(cell).trim();
+      if (/^-?\d+(?:\.\d+)?$/.test(s) && !/\.\d{2}$/.test(s)) return Number(s).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return s;
+    }
+
+    function rowsToStatementText(rows) {
+      let hdrIdx = -1, cols = null;
+      for (let i = 0; i < Math.min(rows.length, 60); i++) {
+        const labels = rows[i].map(c => cellText(c).toLowerCase().trim());
+        const hasDate = labels.some(l => /\bdate\b/.test(l));
+        const hasAmt = labels.some(l => /(amount|debit|credit|charge|withdrawal|deposit|payment)/.test(l));
+        if (hasDate && hasAmt && labels.filter(Boolean).length >= 3) {
+          const find = rx => labels.findIndex(l => rx.test(l));
+          const amountCols = labels.map((l, idx) => (/amount/.test(l) && !/(foreign|original|orig\b|fx)/.test(l) ? idx : -1)).filter(x => x >= 0);
+          cols = {
+            amount: amountCols.length ? amountCols[amountCols.length - 1] : -1,
+            debit: find(/^(debit|debits|dr|withdrawals?|charges?)\b/),
+            credit: find(/^(credit|credits|cr|deposits?|payments?)\b/),
+            type: find(/(dr\s*\/\s*cr|cr\s*\/\s*dr|debit\s*\/\s*credit|credit\s*\/\s*debit|^type$|^dr\/cr)/)
+          };
+          if (cols.debit === cols.credit) { cols.debit = cols.credit = -1; }
+          hdrIdx = i;
+          break;
+        }
+      }
+      const out = [];
+      if (hdrIdx < 0) {
+        rows.forEach(r => {
+          const joined = r.map(c => (c && typeof c === 'object' && typeof c.n === 'number' && !Number.isInteger(c.n) ? formatAmountCell(c) : cellText(c).trim())).filter(Boolean).join(' ');
+          if (joined) out.push(joined);
+        });
+        return out.join('\n');
+      }
+      out.push(rows[hdrIdx].map(c => cellText(c).trim()).filter(Boolean).join(' '));
+      const skip = new Set([cols.amount, cols.debit, cols.credit, cols.type].filter(x => x >= 0));
+      for (let i = hdrIdx + 1; i < rows.length; i++) {
+        const r = rows[i];
+        const parts = [];
+        r.forEach((c, idx) => { if (!skip.has(idx)) { const t = cellText(c).trim(); if (t) parts.push(t); } });
+        let amtText = '';
+        const nz = c => { const s = cellText(c).trim(); return s && !/^0*\.?0*$/.test(s.replace(/,/g, '')) ? s : ''; };
+        if (cols.debit >= 0 || cols.credit >= 0) {
+          if (cols.credit >= 0 && nz(r[cols.credit])) amtText = formatAmountCell(r[cols.credit]).replace(/^-/, '') + ' CR';
+          else if (cols.debit >= 0 && nz(r[cols.debit])) amtText = formatAmountCell(r[cols.debit]);
+        } else if (cols.amount >= 0) {
+          amtText = formatAmountCell(r[cols.amount]);
+          if (cols.type >= 0 && /^(cr|credit)/i.test(cellText(r[cols.type]).trim())) amtText += ' CR';
+        }
+        const line = (parts.join(' ') + ' ' + amtText).trim();
+        if (line) out.push(line);
+      }
+      return out.join('\n');
+    }
+
+    async function extractFromExcelOrCsvFile(file) {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      const sheets = [];
+      if (ext === 'csv' || ext === 'tsv' || (file.type || '').includes('csv')) {
+        const text = (await file.text()).replace(/^\uFEFF/, '');
+        sheets.push(parseDelimited(text, ext === 'tsv' ? '\t' : detectDelimiter(text)));
+      } else {
+        if (!window.XLSX) throw new Error('Spreadsheet engine still loading — please retry in 1 second.');
+        const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellNF: true, cellText: true });
+        wb.SheetNames.forEach(name => {
+          const ws = wb.Sheets[name];
+          if (!ws || !ws['!ref']) return;
+          const range = XLSX.utils.decode_range(ws['!ref']);
+          const rows = [];
+          for (let r = range.s.r; r <= range.e.r; r++) {
+            const row = [];
+            for (let c = range.s.c; c <= range.e.c; c++) {
+              const cell = ws[XLSX.utils.encode_cell({ r, c })];
+              if (!cell || cell.v === undefined || cell.v === null) { row.push(''); continue; }
+              if (cell.t === 'n' && cell.z && XLSX.SSF && XLSX.SSF.is_date && XLSX.SSF.is_date(cell.z)) {
+                const d = XLSX.SSF.parse_date_code(cell.v);
+                row.push(d ? `${d.y}-${pad2(d.m)}-${pad2(d.d)}` : String(cell.w || cell.v));
+              } else if (cell.t === 'n') {
+                row.push({ n: cell.v, s: cell.w != null ? String(cell.w) : String(cell.v) });
+              } else {
+                row.push(String(cell.w != null ? cell.w : cell.v));
+              }
+            }
+            rows.push(row);
+          }
+          sheets.push(rows);
+        });
+      }
+      return sheets.map(rowsToStatementText).filter(Boolean).join('\n');
     }
 
     async function handleFilesSelected(fileList) {
@@ -3268,8 +3754,9 @@
 
           setIngestionProgress(true, `Detecting issuer, profit lines & 20 MCC categories for ${file.name}...`, ((idx + 0.85) / files.length) * 100);
           const parsedCard = parseStatementLines(extractedText, file.name);
-          const skippedCount = (extractedText || '').split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('--- PAGE ') && /\d+\.\d{2}/.test(l) && !parsedCard._parsedRawLines?.has(l)).length;
+          const skippedCount = Array.isArray(parsedCard._skippedLines) ? parsedCard._skippedLines.length : 0;
           delete parsedCard._parsedRawLines;
+          delete parsedCard._skippedLines;
 
           state.cards.push(parsedCard);
           state.rawExtractions.unshift({
@@ -3280,7 +3767,11 @@
           });
 
           state.selectedCardId = parsedCard.id;
-          showToast(`Imported "${parsedCard.name}" (${parsedCard.transactions.length} entries)`, parsedCard.transactions.length > 0 ? 'success' : 'warning');
+          if (parsedCard.transactions.length > 0) {
+            showToast(`Imported "${parsedCard.name}" (${parsedCard.transactions.length} entries${skippedCount ? `, ${skippedCount} numeric lines need a look in Inspect Raw Lines` : ''})`, skippedCount ? 'warning' : 'success');
+          } else {
+            showToast(`No transactions recognised in ${file.name}. Open "Inspect Raw Lines" to see what was read and import rows with one click.`, 'warning');
+          }
         } catch (err) {
           console.error('File parse error:', err);
           showToast(`Could not parse ${file.name}: ${err.message || 'Unreadable file'}`, 'error');
@@ -3595,34 +4086,44 @@
         ? state.cards[0]
         : (state.cards.find(c => c.id === state.selectedCardId) || state.cards[0]);
 
-      const amtMatch = rawLine.match(/(\d{1,3}(?:,\d{3})*\.\d{2})\s*(CR|DR)?$/i);
-      const amt = amtMatch ? parseFloat(amtMatch[1].replace(/,/g, '')) : 0;
-      const isCr = amtMatch && (amtMatch[2] || '').toUpperCase() === 'CR';
-      const dateMatch = rawLine.match(/(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})/);
-      const date = dateMatch ? normalizeDateFlexible(dateMatch[1]) : new Date().toISOString().slice(0, 10);
-
-      let desc = rawLine
-        .replace(/^\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}\s*(?:\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}\s*)?/, '')
-        .replace(/(\d{1,3}(?:,\d{3})*\.\d{2})\s*(CR|DR)?$/i, '')
-        .trim() || 'Imported Statement Line';
-
-      if (amt <= 0) {
+      const latest = targetCard.transactions.reduce((m, t) => (t.date && t.date > m ? t.date : m), '');
+      const ctx = { dateOrder: detectDateOrder(rawLine), anchorDate: latest || null, currency: targetCard.currency };
+      const line = normalizeStatementLine(rawLine);
+      const info = analyzeLine(line, ctx);
+      const picked = pickBillingAmount(info.amounts, targetCard.currency);
+      if (!picked || !(picked.value > 0)) {
         showToast('Could not detect numeric amount on that line', 'warning');
         return;
       }
 
+      let date = '';
+      let desc = info.desc;
+      if (info.dates.length) {
+        date = resolveDateParts(info.dates[0], ctx) || '';
+      } else {
+        const found = findDatesInLine(line);
+        if (found.length) {
+          date = resolveDateParts(found[0], ctx) || '';
+          desc = desc.replace(found[0].raw, ' ').replace(/\s{2,}/g, ' ').trim();
+        }
+      }
+      if (!date) date = new Date().toISOString().slice(0, 10);
+      desc = desc.trim() || 'Imported Statement Line';
+
+      const crDr = picked.credit ? 'CR' : (picked.debit ? 'DR' : '');
+      const kind = classifyEntryKind(desc, crDr);
       targetCard.transactions.push({
-        id: `tx-imp-${Date.now()}`,
+        id: `tx-imp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         date,
         merchant: desc.slice(0, 65),
         category: guessCategoryFromMerchant(desc),
-        entryKind: isCr ? 'payment' : 'spend',
-        origCurrency: targetCard.currency,
-        origAmount: amt
+        entryKind: kind,
+        origCurrency: picked.ccy || targetCard.currency,
+        origAmount: picked.value
       });
 
       renderAll();
-      showToast(`Imported "${desc.slice(0, 30)}" (${fmtMoney(amt, targetCard.currency)}) into ${targetCard.name}`, 'success');
+      showToast(`Imported "${desc.slice(0, 30)}" (${fmtMoney(picked.value, targetCard.currency)}) into ${targetCard.name}`, 'success');
     }
 
     function reparseFullRawText(idx) {
@@ -3632,6 +4133,7 @@
       item.text = ta.value;
       const card = parseStatementLines(ta.value, item.fileName);
       delete card._parsedRawLines;
+      delete card._skippedLines;
       state.cards.push(card);
       state.selectedCardId = card.id;
       closeModal('rawInspectorModal');
